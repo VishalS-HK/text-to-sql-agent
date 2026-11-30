@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: text2sql-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres # local dev only; the agent never uses this user
+      POSTGRES_DB: pagila
+    ports:
+      - "5433:5432" # host 5433 avoids clashing with a local Postgres
+    volumes:
+      # Scripts in this folder run once, in name order, the first time the DB starts.
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # "healthy" only once Pagila is loaded and the read-only role can log in.
+      test: ["CMD-SHELL", "psql -U agent_ro -d pagila -c 'SELECT 1 FROM film LIMIT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  pgdata:

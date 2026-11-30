@@ -22,3 +22,6 @@ node_modules/
 .DS_Store
 .vscode/
 .idea/
+
+# Pagila dump files (downloaded by docker/fetch_pagila.sh)
+docker/initdb/0[12]-pagila-*.sql
