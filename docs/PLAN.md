@@ -3,14 +3,14 @@
 ## Context
 A resume project: a conversational agent that turns plain-English questions into SQL, runs them safely on a real Postgres database, and handles follow-up questions ("now only for 2023", "break that down by month"). The user wants to **learn as we build**, so the work is split into small PRs: one branch per feature, **~200 LOC (±50) per PR**. Each PR is explained, then merged. Order: **backend → frontend → deployment**.
 
-Decisions made so far: Python + FastAPI backend, Claude (`claude-opus-5-5`) via the Anthropic Python SDK, **PostgreSQL + Pagila** sample DB (in Docker), **Next.js + shadcn/ui** frontend, **public** GitHub repo `text-to-sql-agent` at `~/Developer/text-to-sql-agent`.
+Decisions made so far: Python + FastAPI backend, Claude Haiku 5.5 (`claude-haiku-5-5`, chosen for low cost; the model is one setting, so it can be raised to Sonnet/Opus if evals call for it) via the Anthropic Python SDK, **PostgreSQL + Pagila** sample DB (in Docker), **Next.js + shadcn/ui** frontend, **public** GitHub repo `text-to-sql-agent` at `~/Developer/text-to-sql-agent`.
 
 Agent approach: a **hand-written tool-use loop on the Messages API**. We host the loop ourselves, because the tools must reach our own database, and owning the loop is the main learning and interview value. (Anthropic Managed Agents could host the loop instead, but that hides the part we want to learn.)
 
 ## Tech stack
 | Layer | Choice |
 |---|---|
-| LLM | Claude `claude-opus-5-5`, Anthropic Python SDK, tool use |
+| LLM | Claude Haiku 5.5 `claude-haiku-5-5`, Anthropic Python SDK, tool use |
 | Backend | Python 3.12, FastAPI, Pydantic, `uv` for packages |
 | DB | PostgreSQL 16 + Pagila in Docker; SQLAlchemy to read the schema |
 | SQL safety | `sqlglot` AST validation, a read-only DB role, `statement_timeout` |
