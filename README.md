@@ -12,10 +12,12 @@ A conversational agent that turns plain-English questions into SQL, runs the SQL
 
 ## Local development
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```bash
-cp .env.example .env    # then add your ANTHROPIC_API_KEY
+cp .env.example .env          # then add your ANTHROPIC_API_KEY
+./docker/fetch_pagila.sh      # download the Pagila sample data (pinned release)
+docker compose up -d --wait   # start Postgres on localhost:5433 with Pagila loaded
 cd backend
 uv sync                 # install dependencies
 uv run ruff check .     # lint
