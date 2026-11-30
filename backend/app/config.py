@@ -14,7 +14,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
     database_url: str = "postgresql+psycopg://agent_ro:agent_ro@localhost:5433/pagila"
-    anthropic_api_key: str | None = None  # not needed until the LLM PRs
+    anthropic_api_key: str | None = None  # if unset, the SDK looks in the environment
+
+    # Claude settings (see llm.py). One place to switch model if evals call for it.
+    llm_model: str = "claude-haiku-5-5"
+    # Haiku 5.5 thinks before answering, and thinking counts toward max_tokens, so
+    # this is room, not a target: you pay only for tokens actually generated.
+    llm_max_tokens: int = 16000
+    llm_effort: str = "medium"  # low | medium | high | xhigh | max: thinking depth
 
     # Limits for every query the agent runs (see executor.py).
     sql_max_rows: int = 100  # rows returned to the model; more are cut off

@@ -5,6 +5,7 @@ description = "A conversational Text-to-SQL agent with follow-up questions, buil
 readme = "../README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.14.0",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.1.9",
