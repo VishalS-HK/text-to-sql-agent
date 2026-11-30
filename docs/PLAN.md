@@ -51,7 +51,7 @@ text-to-sql-agent/
 4. **feat/sql-guard**: sqlglot checks: one statement, `SELECT`/`WITH` only, no DDL/DML, add `LIMIT` if missing. Table-driven tests.
 5. **feat/sql-executor**: `run_sql()` in a read-only transaction with a timeout, capped result rows, errors returned as data (not raised) + tests.
 6. **feat/llm-basics**: Anthropic client wrapper, system prompt, a single-shot question→SQL call (no tools yet) + a small CLI script. Teaches the basic API before adding the agent.
-7. **feat/agent-loop**: tool schemas (`list_tables`, `describe_table`, `run_sql`) and a manual loop (`stop_reason == "tool_use"` → run tools → send back `tool_result`s). Max-iteration cap, self-correction on SQL errors, tests with a mocked client.
+7. **feat/agent-loop**: tool schemas (`list_tables`, `describe_table`, `run_sql`) and a manual loop (`stop_reason == "tool_use"` → run tools → send back `tool_result`s). `max_agent_steps` setting (default 8, overridable via `.env`); when reached, the turn ends with a clean "couldn't finish" message instead of an error. Self-correction on SQL errors, tests with a mocked client.
 8. **feat/api**: FastAPI app with `POST /chat` and `GET /health`, request/response models, error handling, CORS.
 9. **feat/sessions**: SQLite conversation store keyed by `session_id`, full history passed back each turn, so follow-ups edit the earlier query. `GET /sessions/{id}`. Multi-turn tests.
 10. **feat/streaming**: an SSE endpoint that streams agent steps (thinking/progress, tool calls, SQL, rows, final answer).
