@@ -41,15 +41,33 @@ _FORBIDDEN_NODES: dict[type[exp.Expression], str] = {
 
 # Functions that are valid in a SELECT but do something other than read data: sleep,
 # read server files, signal other sessions, change settings, or run a SQL string.
-_FORBIDDEN_FUNCTIONS = frozenset({
-    "pg_sleep", "pg_sleep_for", "pg_sleep_until",
-    "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file",
-    "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
-    "pg_advisory_lock", "pg_advisory_xact_lock", "pg_try_advisory_lock",
-    "set_config", "nextval", "setval",
-    "lo_import", "lo_export", "dblink", "dblink_exec",
-    "query_to_xml", "query_to_xml_and_xmlschema", "cursor_to_xml",
-})
+_FORBIDDEN_FUNCTIONS = frozenset(
+    {
+        "pg_sleep",
+        "pg_sleep_for",
+        "pg_sleep_until",
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "pg_stat_file",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+        "pg_reload_conf",
+        "pg_advisory_lock",
+        "pg_advisory_xact_lock",
+        "pg_try_advisory_lock",
+        "set_config",
+        "nextval",
+        "setval",
+        "lo_import",
+        "lo_export",
+        "dblink",
+        "dblink_exec",
+        "query_to_xml",
+        "query_to_xml_and_xmlschema",
+        "cursor_to_xml",
+    }
+)
 
 
 class SQLGuardError(ValueError):
