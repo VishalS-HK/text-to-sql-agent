@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://agent_ro:agent_ro@localhost:5433/pagila"
     anthropic_api_key: str | None = None  # not needed until the LLM PRs
 
+    # Limits for every query the agent runs (see executor.py).
+    sql_max_rows: int = 100  # rows returned to the model; more are cut off
+    sql_timeout_ms: int = 5000  # a query running longer than this is cancelled
+
 
 @lru_cache
 def get_settings() -> Settings:
