@@ -5,14 +5,13 @@ the model look up only the tables a question needs keeps prompts small, and show
 real column names, joins and sample values is what makes its SQL correct.
 """
 
-import datetime as dt
-from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel
 from sqlalchemy import inspect, text
 
 from app.db import get_engine
+from app.jsonable import to_jsonable
 
 SAMPLE_ROWS = 3
 MAX_VALUE_CHARS = 80  # long text (e.g. film descriptions) is shortened in samples
@@ -114,17 +113,4 @@ def _sample_rows(table: str, columns: list[Column]) -> list[dict[str, Any]]:
     sql = text(f"SELECT {', '.join(map(quote, wanted))} FROM {quote(table)} LIMIT {SAMPLE_ROWS}")
     with get_engine().connect() as conn:
         rows = conn.execute(sql).mappings()
-        return [{k: _jsonable(v) for k, v in row.items()} for row in rows]
-
-
-def _jsonable(value: Any) -> Any:
-    """Turn a database value into something that serialises cleanly to JSON."""
-    if isinstance(value, Decimal):
-        return str(value)  # keeps 4.99 exact instead of a float like 4.9900000001
-    if isinstance(value, dt.date | dt.time):  # dt.datetime is a subclass of dt.date
-        return value.isoformat()
-    if isinstance(value, list):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, str) and len(value) > MAX_VALUE_CHARS:
-        return value[:MAX_VALUE_CHARS] + "…"
-    return value
+        return [{k: to_jsonable(v, MAX_VALUE_CHARS) for k, v in row.items()} for row in rows]
