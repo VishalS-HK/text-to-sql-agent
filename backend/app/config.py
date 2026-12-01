@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # this is room, not a target: you pay only for tokens actually generated.
     llm_max_tokens: int = 16000
     llm_effort: str = "medium"  # low | medium | high | xhigh | max: thinking depth
+    # Most API calls one question may make (see agent.py). Normal questions take 2-4.
+    max_agent_steps: int = 8
 
     # Limits for every query the agent runs (see executor.py).
     sql_max_rows: int = 100  # rows returned to the model; more are cut off

@@ -105,12 +105,12 @@ def test_cli_end_to_end_with_fake_claude(monkeypatch, capsys):
     # Real database, fake Claude: the generated SQL goes through the guard and runs.
     reply = "```sql\nSELECT name FROM category ORDER BY name LIMIT 2\n```"
     monkeypatch.setattr("app.llm.get_client", lambda: FakeClient(text=reply))
-    assert cli.main(["list two categories"]) == 0
+    assert cli.main(["--single-shot", "list two categories"]) == 0
     out = capsys.readouterr().out
     assert "Action" in out and "Animation" in out
 
 
 def test_cli_reports_blocked_sql(monkeypatch, capsys):
     monkeypatch.setattr("app.llm.get_client", lambda: FakeClient(text="DROP TABLE film"))
-    assert cli.main(["drop it"]) == 1
+    assert cli.main(["--single-shot", "drop it"]) == 1
     assert "rejected error" in capsys.readouterr().err
