@@ -51,12 +51,14 @@ text-to-sql-agent/
 4. **feat/sql-guard**: sqlglot checks: one statement, `SELECT`/`WITH` only, no DDL/DML, add `LIMIT` if missing. Table-driven tests.
 5. **feat/sql-executor**: `run_sql()` in a read-only transaction with a timeout, capped result rows, errors returned as data (not raised) + tests.
 6. **feat/llm-basics**: Anthropic client wrapper, system prompt, a single-shot question→SQL call (no tools yet) + a small CLI script. Teaches the basic API before adding the agent.
-7. **feat/agent-loop**: tool schemas (`list_tables`, `describe_table`, `run_sql`) and a manual loop (`stop_reason == "tool_use"` → run tools → send back `tool_result`s). `max_agent_steps` setting (default 8, overridable via `.env`); when reached, the turn ends with a clean "couldn't finish" message instead of an error. Self-correction on SQL errors, tests with a mocked client.
+7. Split in two (over ~250 LOC together):
+   - **7a feat/agent-tools**: tool schemas (`list_tables`, `describe_table`, `run_sql`, `strict: true`) and `run_tool()`, which never raises: failures go back to the model as `is_error` tool results so it can fix its own SQL.
+   - **7b feat/agent-loop**: a manual loop (`stop_reason == "tool_use"` → run tools → send back `tool_result`s). `max_agent_steps` setting (default 8, overridable via `.env`); when reached, the turn ends with a clean "couldn't finish" message instead of an error. Prompt caching on tools + system prompt. System-prompt rule *ask or assume*: ask a clarifying question only when readings would give materially different results, otherwise state the assumption and answer. Tests with a mocked client: self-correction on SQL errors, parallel tool calls, step cap, a clarifying question ending the turn.
 8. **feat/api**: FastAPI app with `POST /chat` and `GET /health`, request/response models, error handling, CORS.
-9. **feat/sessions**: SQLite conversation store keyed by `session_id`, full history passed back each turn, so follow-ups edit the earlier query. `GET /sessions/{id}`. Multi-turn tests.
+9. **feat/sessions**: SQLite conversation store keyed by `session_id`, full history passed back each turn, so follow-ups edit the earlier query. `GET /sessions/{id}`. Multi-turn tests: a follow-up that changes the earlier query, and an answer to a clarifying question.
 10. **feat/streaming**: an SSE endpoint that streams agent steps (thinking/progress, tool calls, SQL, rows, final answer).
 11. **feat/observability**: structured logging, request IDs, token usage and cost per turn, how many retries each answer needed.
-12. **feat/eval-harness**: a golden set of ~30 Pagila questions, including multi-turn follow-ups, scored by execution accuracy (compare result sets, not SQL text). Outputs a report. Stretch goal: a Spider dev subset.
+12. **feat/eval-harness**: a golden set of ~30 Pagila questions, including multi-turn follow-ups and a few deliberately ambiguous ones (does it ask or assume sensibly?), scored by execution accuracy (compare result sets, not SQL text). Outputs a report. Stretch goal: a Spider dev subset.
 
 ### Phase 2: Frontend
 13. **feat/frontend-scaffold**: Next.js + Tailwind + shadcn, layout, typed API client, env config.
