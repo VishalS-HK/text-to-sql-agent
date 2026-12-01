@@ -1,5 +1,7 @@
 """Tests for the HTTP API. The agent is faked; the database is the real Pagila."""
 
+import json
+
 import httpx
 import pytest
 from anthropic import APIConnectionError, AuthenticationError, RateLimitError
@@ -7,7 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 from app import agent, db
-from app.agent import AgentResult, ToolCall
+from app.agent import (
+    AgentResult,
+    StepStarted,
+    ToolCall,
+    ToolFinished,
+    ToolStarted,
+    TurnDone,
+)
 from app.main import app
 
 client = TestClient(app)
@@ -121,3 +130,81 @@ def test_cors_allows_frontend_origin():
     )
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def fake_stream(monkeypatch, *events, error=None):
+    """Replace iter_agent with one that yields `events`, then raises `error` if given."""
+
+    def iter_agent(question, **kwargs):
+        yield from events
+        if error:
+            raise error
+
+    monkeypatch.setattr(agent, "iter_agent", iter_agent)
+
+
+def read_sse(response):
+    """Parse an SSE body into a list of (event, data) pairs."""
+    events = []
+    for frame in response.text.strip().split("\n\n"):
+        name, data = frame.split("\n")
+        events.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return events
+
+
+def test_chat_stream_sends_steps_then_final(monkeypatch):
+    sql = "SELECT name FROM category ORDER BY name LIMIT 2"
+    done = AgentResult(
+        status="answered",
+        answer="Action and Animation.",
+        sql=sql,
+        messages=[{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}],
+    )
+    fake_stream(
+        monkeypatch,
+        StepStarted(step=1),
+        ToolStarted(id="t1", name="run_sql", input={"sql": sql}),
+        ToolFinished(id="t1", name="run_sql", is_error=False),
+        StepStarted(step=2),
+        TurnDone(result=done),
+    )
+    response = client.post("/chat/stream", json={"question": "first two categories?"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = read_sse(response)
+    assert [name for name, _ in events] == ["step", "tool_call", "tool_result", "step", "final"]
+    assert events[1][1] == {
+        "type": "tool_call",
+        "id": "t1",
+        "name": "run_sql",
+        "input": {"sql": sql},
+    }
+    final = events[-1][1]
+    assert final["answer"] == "Action and Animation."
+    assert final["result"]["rows"] == [["Action"], ["Animation"]]  # same body as /chat
+    assert "messages" not in final
+
+    # The turn was saved, so a follow-up continues it.
+    [turn] = client.get(f"/sessions/{final['session_id']}").json()
+    assert turn["question"] == "first two categories?"
+
+
+def test_chat_stream_error_mid_stream_ends_with_error_event(monkeypatch):
+    fake_stream(monkeypatch, StepStarted(step=1), error=api_error(RateLimitError, 429))
+    response = client.post("/chat/stream", json={"question": "anything"})
+
+    assert response.status_code == 200  # already sent before the failure
+    events = read_sse(response)
+    assert [name for name, _ in events] == ["step", "error"]
+    assert events[-1][1] == {
+        "error": "Claude is rate-limiting this server. Try again shortly.",
+        "status": 503,
+    }
+
+
+def test_chat_stream_unknown_session_is_a_plain_404(monkeypatch):
+    fake_stream(monkeypatch)
+    response = client.post("/chat/stream", json={"question": "q", "session_id": "nope"})
+    assert response.status_code == 404
+    assert set(response.json()) == {"error"}
