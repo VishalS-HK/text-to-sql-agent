@@ -195,3 +195,15 @@ def test_iter_agent_yields_steps_in_order():
     )
     assert (result.id, result.is_error) == ("toolu_b", True)  # pairs with its call by id
     assert events[-1].result.answer == "done"
+
+
+def test_turn_records_retries_cost_and_duration():
+    client = ScriptedClient(
+        reply(tool("run_sql", sql="SELECT nope FROM category")),  # fails: no such column
+        reply(tool("run_sql", sql="SELECT count(*) FROM category")),
+        reply(text("16.")),
+    )
+    result = agent(client)
+    assert result.retries == 1
+    assert result.cost_usd > 0
+    assert result.duration_ms >= 0

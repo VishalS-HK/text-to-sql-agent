@@ -20,6 +20,8 @@ arrive as an error event with the same message and the status /chat would have u
 
 import json
 import logging
+import re
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Annotated
@@ -32,7 +34,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import __version__, agent, db, sessions
+from app import __version__, agent, db, logs, sessions
 from app.agent import AgentResult, Status, ToolCall, TurnDone
 from app.config import get_settings
 from app.executor import QueryResult, run_sql
@@ -40,14 +42,40 @@ from app.executor import QueryResult, run_sql
 log = logging.getLogger(__name__)
 
 settings = get_settings()
+logs.configure_logging(settings.log_format, settings.log_level)
 
 app = FastAPI(title="Text-to-SQL Agent", version=__version__)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],  # so the frontend can show it in error reports
 )
+
+# A caller's own ID is kept only if it looks like an ID: it ends up in every log line.
+_VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    """Tag the request with an ID for every log line, and log one line when it ends."""
+    rid = request.headers.get("x-request-id", "")
+    if not _VALID_REQUEST_ID.fullmatch(rid):
+        rid = uuid.uuid4().hex
+    logs.request_id.set(rid)  # seen by the endpoint, its threads, and a stream
+    started = time.monotonic()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    # For /chat/stream this is the time to the first byte; the turn line has the total.
+    fields = {
+        "method": request.method,
+        "path": request.url.path,
+        "status": response.status_code,
+        "duration_ms": round((time.monotonic() - started) * 1000),
+    }
+    log.info("request", extra={"fields": fields})
+    return response
 
 
 class ChatRequest(BaseModel):
@@ -157,6 +185,7 @@ def _finish_turn(
     request: ChatRequest, session: sessions.Session, turn: AgentResult
 ) -> ChatResponse:
     """Build the client's response for a finished turn and save it to the session."""
+    _log_turn(session, turn)
     # The agent saw at most a summary of the rows; run the final query once more to
     # give the client the full table. It goes through the same guard and limits.
     result = run_sql(turn.sql) if turn.sql else None
@@ -186,6 +215,24 @@ def _finish_turn(
     except sessions.SessionConflict:
         raise HTTPException(409, "Another question in this session finished first.") from None
     return response
+
+
+def _log_turn(session: sessions.Session, turn: AgentResult) -> None:
+    """One line per answered turn: what it cost and how hard it was. Server-side only."""
+    fields = {
+        "session_id": session.id,
+        "turn": session.turn_count,
+        "status": turn.status,
+        "steps": turn.steps,
+        "retries": turn.retries,
+        "duration_ms": turn.duration_ms,
+        "input_tokens": turn.input_tokens,
+        "cache_read_tokens": turn.cache_read_tokens,
+        "cache_write_tokens": turn.cache_write_tokens,
+        "output_tokens": turn.output_tokens,
+        "cost_usd": None if turn.cost_usd is None else round(turn.cost_usd, 6),
+    }
+    log.info("turn finished", extra={"fields": fields})
 
 
 @app.get("/sessions/{session_id}")

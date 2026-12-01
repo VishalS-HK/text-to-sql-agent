@@ -12,6 +12,7 @@ Each step is one Messages API call:
 to the browser as it happens. `run_agent` drains it for callers that only want the end.
 """
 
+import time
 from collections.abc import Iterator
 from typing import Any, Literal
 
@@ -20,6 +21,7 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.llm import get_client
+from app.pricing import call_cost
 from app.schema import TableSummary, list_tables
 from app.tools import TOOLS, run_tool, tool_result_block
 
@@ -74,6 +76,10 @@ class AgentResult(BaseModel):
     cache_read_tokens: int = 0  # input served from the prompt cache (much cheaper)
     cache_write_tokens: int = 0
     output_tokens: int = 0  # includes thinking
+    # For logs and evals only; main.py never sends these to the client.
+    cost_usd: float | None = 0.0  # None if the model has no entry in pricing.PRICES
+    retries: int = 0  # tool calls that failed, e.g. SQL the model had to fix
+    duration_ms: int = 0
     messages: list[Any] = []  # full history, for follow-up questions (PR 9)
 
 
@@ -138,6 +144,7 @@ def iter_agent(
     system = build_system_prompt(tables if tables is not None else list_tables())
     messages = [*(history or []), {"role": "user", "content": question}]
     result = AgentResult(status="step_limit", answer=_STOP_MESSAGES["step_limit"])
+    started = time.monotonic()
 
     for step in range(1, settings.max_agent_steps + 1):
         yield StepStarted(step=step)
@@ -153,7 +160,7 @@ def iter_agent(
             # the cache instead of paying full price for it again.
             cache_control={"type": "ephemeral"},
         )
-        _add_usage(result, response.usage)
+        _add_usage(result, response.usage, settings.llm_model)
         # Append the full content, thinking blocks included: they must go back unchanged.
         messages.append({"role": "assistant", "content": response.content})
 
@@ -186,6 +193,8 @@ def iter_agent(
             messages.pop()
         messages.append({"role": "assistant", "content": result.answer})
     result.messages = messages
+    result.retries = sum(c.is_error for c in result.tool_calls)
+    result.duration_ms = round((time.monotonic() - started) * 1000)
     yield TurnDone(result=result)
 
 
@@ -198,8 +207,12 @@ def _final(response: Any) -> tuple[Status, str]:
     return "answered", text
 
 
-def _add_usage(result: AgentResult, usage: Any) -> None:
+def _add_usage(result: AgentResult, usage: Any, model: str) -> None:
     result.steps += 1
+    # Priced per call, not from the totals: the long-context rate depends on each
+    # call's own prompt size.
+    cost = call_cost(model, usage)
+    result.cost_usd = None if cost is None or result.cost_usd is None else result.cost_usd + cost
     result.input_tokens += usage.input_tokens
     result.output_tokens += usage.output_tokens
     result.cache_read_tokens += getattr(usage, "cache_read_input_tokens", None) or 0
