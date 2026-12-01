@@ -143,3 +143,32 @@ def test_request_shape():
     assert request["cache_control"] == {"type": "ephemeral"}
     assert "- category (table)" in request["system"]
     assert "clarifying question" in request["system"]
+
+
+@pytest.mark.parametrize(
+    ("replies", "status"),
+    [
+        ([reply(tool("list_tables"))] * 20, "step_limit"),  # history ended on tool results
+        ([reply(tool("list_tables"), stop_reason="max_tokens")], "max_tokens"),  # cut-off tool_use
+    ],
+)
+def test_stopped_turn_leaves_history_ready_for_a_follow_up(replies, status):
+    result = agent(ScriptedClient(*replies))
+    assert result.status == status
+    last = result.messages[-1]
+    assert last == {"role": "assistant", "content": result.answer}
+    # No tool_use is left without its tool_result.
+    uses = [
+        b.id
+        for m in result.messages
+        if m["role"] == "assistant" and isinstance(m["content"], list)
+        for b in m["content"]
+        if b.type == "tool_use"
+    ]
+    results = [
+        b["tool_use_id"]
+        for m in result.messages
+        if m["role"] == "user" and isinstance(m["content"], list)
+        for b in m["content"]
+    ]
+    assert uses == results

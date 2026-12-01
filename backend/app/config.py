@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3000"]  # the Next.js dev server
     max_question_chars: int = 2000  # longer questions are rejected with 422
 
+    # Conversation store (see sessions.py). Every turn resends the whole history, so
+    # the turn cap also caps what one session can cost.
+    sessions_db_path: str = "sessions.db"
+    max_session_turns: int = 20
+
 
 @lru_cache
 def get_settings() -> Settings:
