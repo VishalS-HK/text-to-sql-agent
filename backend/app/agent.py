@@ -7,8 +7,12 @@ Each step is one Messages API call:
 3. Any other stop is the end of the turn: a final answer, or a clarifying question.
 
 `max_agent_steps` bounds the number of calls, and so the cost, of one turn.
+
+`iter_agent` runs the loop as a generator of events, so the API can stream each step
+to the browser as it happens. `run_agent` drains it for callers that only want the end.
 """
 
+from collections.abc import Iterator
 from typing import Any, Literal
 
 import anthropic
@@ -73,6 +77,35 @@ class AgentResult(BaseModel):
     messages: list[Any] = []  # full history, for follow-up questions (PR 9)
 
 
+# Events yielded by iter_agent, in order: step, then (tool_call, tool_result) per tool
+# the model asked for, repeated per step; always ending with exactly one done.
+class StepStarted(BaseModel):
+    type: Literal["step"] = "step"
+    step: int  # 1-based: the Messages API call about to be made
+
+
+class ToolStarted(BaseModel):
+    type: Literal["tool_call"] = "tool_call"
+    id: str  # tool_use id, to pair with its ToolFinished
+    name: str
+    input: dict[str, Any]
+
+
+class ToolFinished(BaseModel):
+    type: Literal["tool_result"] = "tool_result"
+    id: str
+    name: str
+    is_error: bool
+
+
+class TurnDone(BaseModel):
+    type: Literal["done"] = "done"
+    result: AgentResult
+
+
+AgentEvent = StepStarted | ToolStarted | ToolFinished | TurnDone
+
+
 def build_system_prompt(tables: list[TableSummary]) -> str:
     lines = "\n".join(f"- {t.name} ({t.kind})" for t in tables)
     return SYSTEM_PROMPT.format(tables=lines)
@@ -85,13 +118,29 @@ def run_agent(
     tables: list[TableSummary] | None = None,
 ) -> AgentResult:
     """Answer `question`, continuing the conversation in `history` if given."""
+    *_, done = iter_agent(question, history=history, client=client, tables=tables)
+    assert isinstance(done, TurnDone)
+    return done.result
+
+
+def iter_agent(
+    question: str,
+    history: list[Any] | None = None,
+    client: anthropic.Anthropic | None = None,
+    tables: list[TableSummary] | None = None,
+) -> Iterator[AgentEvent]:
+    """Like run_agent, but yields each step as it happens. The last event is TurnDone.
+
+    Errors (Claude API, database) are raised from the generator, like from run_agent.
+    """
     settings = get_settings()
     client = client or get_client()
     system = build_system_prompt(tables if tables is not None else list_tables())
     messages = [*(history or []), {"role": "user", "content": question}]
     result = AgentResult(status="step_limit", answer=_STOP_MESSAGES["step_limit"])
 
-    for _ in range(settings.max_agent_steps):
+    for step in range(1, settings.max_agent_steps + 1):
+        yield StepStarted(step=step)
         response = client.messages.create(
             model=settings.llm_model,
             max_tokens=settings.llm_max_tokens,
@@ -116,7 +165,9 @@ def run_agent(
         for block in response.content:
             if block.type != "tool_use":
                 continue
+            yield ToolStarted(id=block.id, name=block.name, input=block.input)
             outcome = run_tool(block.name, block.input)
+            yield ToolFinished(id=block.id, name=block.name, is_error=outcome.is_error)
             result.tool_calls.append(
                 ToolCall(name=block.name, input=block.input, is_error=outcome.is_error)
             )
@@ -135,7 +186,7 @@ def run_agent(
             messages.pop()
         messages.append({"role": "assistant", "content": result.answer})
     result.messages = messages
-    return result
+    yield TurnDone(result=result)
 
 
 def _final(response: Any) -> tuple[Status, str]:

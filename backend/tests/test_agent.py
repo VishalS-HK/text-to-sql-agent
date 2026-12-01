@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent import run_agent
+from app.agent import iter_agent, run_agent
 from app.config import get_settings
 from app.schema import TableSummary
 
@@ -172,3 +172,26 @@ def test_stopped_turn_leaves_history_ready_for_a_follow_up(replies, status):
         for b in m["content"]
     ]
     assert uses == results
+
+
+def test_iter_agent_yields_steps_in_order():
+    client = ScriptedClient(
+        reply(
+            tool("describe_table", "toolu_a", table_name="category"),
+            tool("run_sql", "toolu_b", sql="SELECT FROM nowhere"),
+        ),
+        reply(text("done")),
+    )
+    events = list(iter_agent("q", client=client, tables=TABLES))
+    assert [e.type for e in events] == [
+        "step", "tool_call", "tool_result", "tool_call", "tool_result", "step", "done",
+    ]  # fmt: skip
+    assert [e.step for e in events if e.type == "step"] == [1, 2]
+    call, result = events[3], events[4]
+    assert (call.id, call.name, call.input) == (
+        "toolu_b",
+        "run_sql",
+        {"sql": "SELECT FROM nowhere"},
+    )
+    assert (result.id, result.is_error) == ("toolu_b", True)  # pairs with its call by id
+    assert events[-1].result.answer == "done"

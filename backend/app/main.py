@@ -6,27 +6,34 @@ Endpoints:
 - GET  /health  is the process up, and can it reach the database?
 - POST /chat    one question in, the agent's answer, SQL and result rows out.
                 Send back the returned session_id to ask a follow-up.
+- POST /chat/stream  the same turn as Server-Sent Events: step, tool_call and
+                tool_result events while the agent works, then one final event with
+                the same body /chat returns, or one error event.
 - GET  /sessions/{id}  the questions and answers of one session, in order.
 
 Errors: FastAPI already returns 422 for a malformed request body. The handlers below
 turn failures of the services we depend on into short JSON errors (502/503) instead
 of a 500 with a stack trace, and never echo internal details such as the DB URL.
+A stream has already sent its 200 when the agent starts, so failures after that
+arrive as an error event with the same message and the status /chat would have used.
 """
 
+import json
 import logging
 import uuid
+from collections.abc import Iterator
 from typing import Annotated
 
 import anthropic
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__, agent, db, sessions
-from app.agent import Status, ToolCall
+from app.agent import AgentResult, Status, ToolCall, TurnDone
 from app.config import get_settings
 from app.executor import QueryResult, run_sql
 
@@ -97,16 +104,59 @@ def health() -> JSONResponse:
 # Anthropic and database calls don't stall the event loop for other requests.
 @app.post("/chat")
 def chat(request: ChatRequest) -> ChatResponse:
-    if request.session_id is None:
-        session = sessions.Session(id=uuid.uuid4().hex, turn_count=0, messages=[])
-    else:
-        session = sessions.load_session(request.session_id)
-        if session is None:
-            raise HTTPException(404, "Unknown session_id. Omit it to start a new session.")
-        if session.turn_count >= settings.max_session_turns:
-            raise HTTPException(409, "This session is full. Start a new one.")
-
+    session = _open_session(request)
     turn = agent.run_agent(request.question, history=session.messages)
+    return _finish_turn(request, session, turn)
+
+
+@app.post("/chat/stream", response_class=StreamingResponse)
+def chat_stream(request: ChatRequest) -> StreamingResponse:
+    # Checked before streaming starts, so a bad session_id is still a plain 404/409.
+    session = _open_session(request)
+    return StreamingResponse(
+        _stream_turn(request, session),
+        media_type="text/event-stream",
+        # Tell proxies (e.g. nginx) not to buffer, or events arrive all at once.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _stream_turn(request: ChatRequest, session: sessions.Session) -> Iterator[str]:
+    # A sync generator: Starlette pulls each item in a worker thread, so the blocking
+    # Claude and database calls don't stall the event loop, as with /chat.
+    try:
+        for event in agent.iter_agent(request.question, history=session.messages):
+            if isinstance(event, TurnDone):
+                # Never stream the raw history: send what /chat would have returned.
+                response = _finish_turn(request, session, event.result)
+                yield _sse("final", response.model_dump(mode="json"))
+            else:
+                yield _sse(event.type, event.model_dump(mode="json"))
+    except Exception as exc:  # the stream must end with an event, whatever happened
+        status, message = _error_for(exc)
+        yield _sse("error", {"error": message, "status": status})
+
+
+def _sse(event: str, data: dict) -> str:
+    """One Server-Sent Event frame. JSON has no raw newlines, so one data line is enough."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _open_session(request: ChatRequest) -> sessions.Session:
+    if request.session_id is None:
+        return sessions.Session(id=uuid.uuid4().hex, turn_count=0, messages=[])
+    session = sessions.load_session(request.session_id)
+    if session is None:
+        raise HTTPException(404, "Unknown session_id. Omit it to start a new session.")
+    if session.turn_count >= settings.max_session_turns:
+        raise HTTPException(409, "This session is full. Start a new one.")
+    return session
+
+
+def _finish_turn(
+    request: ChatRequest, session: sessions.Session, turn: AgentResult
+) -> ChatResponse:
+    """Build the client's response for a finished turn and save it to the session."""
     # The agent saw at most a summary of the rows; run the final query once more to
     # give the client the full table. It goes through the same guard and limits.
     result = run_sql(turn.sql) if turn.sql else None
@@ -157,19 +207,30 @@ def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
 
 
 @app.exception_handler(anthropic.APIError)
-def _claude_error(request: Request, exc: anthropic.APIError) -> JSONResponse:
-    log.error("Claude API call failed", exc_info=exc)
-    if isinstance(exc, anthropic.AuthenticationError):
-        # Our misconfiguration, not the caller's: say so without leaking the key.
-        return _error(503, "The server's Claude API key is missing or invalid.")
-    if isinstance(exc, anthropic.RateLimitError):
-        return _error(503, "Claude is rate-limiting this server. Try again shortly.")
-    return _error(502, "The call to Claude failed. Try again.")
-
-
 @app.exception_handler(SQLAlchemyError)
-def _database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
-    # Query errors never get here (run_sql returns them as data). This is the DB
-    # being unreachable, e.g. while list_tables() builds the system prompt.
-    log.error("database unavailable", exc_info=exc)
-    return _error(503, "The database is unavailable. Try again shortly.")
+def _upstream_error(request: Request, exc: Exception) -> JSONResponse:
+    return _error(*_error_for(exc))
+
+
+def _error_for(exc: Exception) -> tuple[int, str]:
+    """The status and safe message for a failure; details go to the log only.
+
+    Shared by the exception handlers and the stream, so both say the same thing.
+    """
+    if isinstance(exc, StarletteHTTPException):
+        return exc.status_code, exc.detail
+    if isinstance(exc, anthropic.APIError):
+        log.error("Claude API call failed", exc_info=exc)
+        if isinstance(exc, anthropic.AuthenticationError):
+            # Our misconfiguration, not the caller's: say so without leaking the key.
+            return 503, "The server's Claude API key is missing or invalid."
+        if isinstance(exc, anthropic.RateLimitError):
+            return 503, "Claude is rate-limiting this server. Try again shortly."
+        return 502, "The call to Claude failed. Try again."
+    if isinstance(exc, SQLAlchemyError):
+        # Query errors never get here (run_sql returns them as data). This is the DB
+        # being unreachable, e.g. while list_tables() builds the system prompt.
+        log.error("database unavailable", exc_info=exc)
+        return 503, "The database is unavailable. Try again shortly."
+    log.error("unexpected error", exc_info=exc)  # only reachable from the stream
+    return 500, "Something went wrong. Try again."
