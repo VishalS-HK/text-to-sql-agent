@@ -8,7 +8,7 @@ from anthropic import APIConnectionError, AuthenticationError, RateLimitError
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
-from app import agent, db
+from app import agent, db, logs
 from app.agent import (
     AgentResult,
     StepStarted,
@@ -208,3 +208,44 @@ def test_chat_stream_unknown_session_is_a_plain_404(monkeypatch):
     response = client.post("/chat/stream", json={"question": "q", "session_id": "nope"})
     assert response.status_code == 404
     assert set(response.json()) == {"error"}
+
+
+def test_request_id_is_created_and_returned():
+    first = client.get("/health").headers["x-request-id"]
+    second = client.get("/health").headers["x-request-id"]
+    assert len(first) == 32
+    assert first != second
+
+
+@pytest.mark.parametrize(
+    ("sent", "kept"), [("trace-abc_123", True), ("bad id\nwith newline", False), ("x" * 65, False)]
+)
+def test_request_id_from_caller_kept_only_if_safe(sent, kept):
+    returned = client.get("/health", headers={"X-Request-ID": sent}).headers["x-request-id"]
+    assert (returned == sent) is kept
+
+
+def test_request_id_reaches_the_stream_and_turn_log(monkeypatch, caplog):
+    seen = []
+
+    def iter_agent(question, **kwargs):
+        seen.append(logs.request_id.get())  # runs in a worker thread
+        yield TurnDone(
+            result=AgentResult(status="answered", answer="ok", retries=2, cost_usd=0.0012)
+        )
+
+    monkeypatch.setattr(agent, "iter_agent", iter_agent)
+    with caplog.at_level("INFO", logger="app"):
+        response = client.post(
+            "/chat/stream", json={"question": "q"}, headers={"X-Request-ID": "req-1"}
+        )
+
+    assert seen == ["req-1"]
+    [turn_log] = [r for r in caplog.records if r.getMessage() == "turn finished"]
+    assert turn_log.request_id == "req-1"
+    assert turn_log.fields["retries"] == 2
+    assert turn_log.fields["cost_usd"] == 0.0012
+    # Cost stays server-side: it is logged, never sent to the client.
+    final = read_sse(response)[-1][1]
+    assert "cost_usd" not in final["usage"]
+    assert "cost_usd" not in response.text

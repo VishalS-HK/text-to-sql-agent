@@ -5,6 +5,7 @@ loudly at startup instead of halfway through a request.
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -38,6 +39,10 @@ class Settings(BaseSettings):
     # the turn cap also caps what one session can cost.
     sessions_db_path: str = "sessions.db"
     max_session_turns: int = 20
+
+    # Logging (see logs.py): "json" for deploys and log search, "text" to read locally.
+    log_format: Literal["json", "text"] = "text"
+    log_level: str = "INFO"
 
 
 @lru_cache
