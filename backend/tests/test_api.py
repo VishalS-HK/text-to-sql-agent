@@ -59,7 +59,7 @@ def test_chat_returns_answer_sql_and_rows(monkeypatch):
             tool_calls=[ToolCall(name="run_sql", input={"sql": sql}, is_error=False)],
             steps=2,
             output_tokens=42,
-            messages=[object()],  # not JSON-serializable: must not leak into the response
+            messages=[{"role": "user", "content": "q"}],  # stored, never returned
         ),
     )
     response = client.post("/chat", json={"question": "  first two categories?  "})

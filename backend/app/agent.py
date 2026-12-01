@@ -127,6 +127,13 @@ def run_agent(
         # model to stop making parallel calls.
         messages.append({"role": "user", "content": tool_results})
 
+    if result.status != "answered":
+        # Keep the history valid for a follow-up: it must end with an assistant turn,
+        # and a cut-off reply may hold a tool_use with no tool_result. Replace it with
+        # the stop message the user saw.
+        if messages[-1]["role"] == "assistant":
+            messages.pop()
+        messages.append({"role": "assistant", "content": result.answer})
     result.messages = messages
     return result
 

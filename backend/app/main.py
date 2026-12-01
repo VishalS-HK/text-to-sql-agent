@@ -5,9 +5,8 @@ uv run fastapi dev app/main.py     # http://localhost:8000/docs for the interact
 Endpoints:
 - GET  /health  is the process up, and can it reach the database?
 - POST /chat    one question in, the agent's answer, SQL and result rows out.
-
-Each /chat call is stateless for now: PR 9 adds a session_id and stored history,
-so follow-up questions can edit the earlier query.
+                Send back the returned session_id to ask a follow-up.
+- GET  /sessions/{id}  the questions and answers of one session, in order.
 
 Errors: FastAPI already returns 422 for a malformed request body. The handlers below
 turn failures of the services we depend on into short JSON errors (502/503) instead
@@ -15,16 +14,18 @@ of a 500 with a stack trace, and never echo internal details such as the DB URL.
 """
 
 import logging
+import uuid
 from typing import Annotated
 
 import anthropic
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import __version__, agent, db
+from app import __version__, agent, db, sessions
 from app.agent import Status, ToolCall
 from app.config import get_settings
 from app.executor import QueryResult, run_sql
@@ -51,6 +52,7 @@ class ChatRequest(BaseModel):
             strip_whitespace=True, min_length=1, max_length=settings.max_question_chars
         ),
     ]
+    session_id: str | None = None  # omit to start a new conversation
 
 
 class Usage(BaseModel):
@@ -64,6 +66,7 @@ class Usage(BaseModel):
 class ChatResponse(BaseModel):
     """What the client needs to show one turn. Leaves out the raw message history."""
 
+    session_id: str
     status: Status
     answer: str
     sql: str | None = None
@@ -94,11 +97,21 @@ def health() -> JSONResponse:
 # Anthropic and database calls don't stall the event loop for other requests.
 @app.post("/chat")
 def chat(request: ChatRequest) -> ChatResponse:
-    turn = agent.run_agent(request.question)
+    if request.session_id is None:
+        session = sessions.Session(id=uuid.uuid4().hex, turn_count=0, messages=[])
+    else:
+        session = sessions.load_session(request.session_id)
+        if session is None:
+            raise HTTPException(404, "Unknown session_id. Omit it to start a new session.")
+        if session.turn_count >= settings.max_session_turns:
+            raise HTTPException(409, "This session is full. Start a new one.")
+
+    turn = agent.run_agent(request.question, history=session.messages)
     # The agent saw at most a summary of the rows; run the final query once more to
     # give the client the full table. It goes through the same guard and limits.
     result = run_sql(turn.sql) if turn.sql else None
-    return ChatResponse(
+    response = ChatResponse(
+        session_id=session.id,
         status=turn.status,
         answer=turn.answer,
         sql=turn.sql,
@@ -112,10 +125,35 @@ def chat(request: ChatRequest) -> ChatResponse:
             output_tokens=turn.output_tokens,
         ),
     )
+    try:
+        sessions.save_turn(
+            session.id,
+            session.turn_count,
+            request.question,
+            turn.messages,
+            response.model_dump(mode="json"),
+        )
+    except sessions.SessionConflict:
+        raise HTTPException(409, "Another question in this session finished first.") from None
+    return response
+
+
+@app.get("/sessions/{session_id}")
+def get_session(session_id: str) -> list[sessions.Turn]:
+    turns = sessions.list_turns(session_id)
+    if turns is None:
+        raise HTTPException(404, "Unknown session_id.")
+    return turns
 
 
 def _error(status_code: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status_code)
+
+
+# Registered on Starlette's class so unknown routes (404) get the same shape too.
+@app.exception_handler(StarletteHTTPException)
+def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    return _error(exc.status_code, exc.detail)  # same {"error": ...} shape as below
 
 
 @app.exception_handler(anthropic.APIError)
