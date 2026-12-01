@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     sql_max_rows: int = 100  # rows returned to the model; more are cut off
     sql_timeout_ms: int = 5000  # a query running longer than this is cancelled
 
+    # Browser origins allowed to call the API (see main.py). In .env, a JSON list:
+    # CORS_ORIGINS='["http://localhost:3000","https://my-app.vercel.app"]'
+    cors_origins: list[str] = ["http://localhost:3000"]  # the Next.js dev server
+    max_question_chars: int = 2000  # longer questions are rejected with 422
+
 
 @lru_cache
 def get_settings() -> Settings:

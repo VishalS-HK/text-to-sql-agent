@@ -22,4 +22,5 @@ cd backend
 uv sync                 # install dependencies
 uv run ruff check .     # lint
 uv run pytest           # run tests
+uv run fastapi dev app/main.py   # API on http://localhost:8000 (docs at /docs)
 ```
