@@ -1,4 +1,6 @@
-import type { ChatResponse, Status } from "@/lib/api/types";
+import { StepsSummary } from "@/components/chat/agent-steps";
+import { SqlBlock } from "@/components/chat/sql-block";
+import type { ChatResponse, QueryResult, Status } from "@/lib/api/types";
 
 // Shown when a turn ended some other way than a normal answer.
 const STATUS_LABELS: Record<Exclude<Status, "answered">, string> = {
@@ -15,9 +17,17 @@ export function UserMessage({ text }: { text: string }) {
   );
 }
 
-/** One answer: the text, then the SQL that produced it and how many rows came back. */
+/** One line on the rows behind an answer, shown next to the SQL. */
+function resultSummary(result: QueryResult | null): string | undefined {
+  if (!result) return undefined;
+  if (result.error) return `failed when re-run: ${result.error}`;
+  const rows = `${result.row_count} ${result.row_count === 1 ? "row" : "rows"}`;
+  return `${rows}${result.truncated ? " (first ones only)" : ""} · ${result.elapsed_ms} ms`;
+}
+
+/** One answer: the text, how the agent got there, and the SQL behind it. */
 export function AgentMessage({ response }: { response: ChatResponse }) {
-  const { status, answer, sql, result } = response;
+  const { status, answer, sql, result, tool_calls } = response;
   return (
     <div className="space-y-3">
       {status !== "answered" && (
@@ -25,21 +35,9 @@ export function AgentMessage({ response }: { response: ChatResponse }) {
           {STATUS_LABELS[status]}
         </span>
       )}
+      <StepsSummary calls={tool_calls} />
       <p className="whitespace-pre-wrap">{answer}</p>
-      {sql && (
-        <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs">
-          {sql}
-        </pre>
-      )}
-      {result && (
-        <p className="text-xs text-muted-foreground">
-          {result.error
-            ? `The query failed when re-run: ${result.error}`
-            : `${result.row_count} ${result.row_count === 1 ? "row" : "rows"}` +
-              (result.truncated ? " (more exist; only the first ones were returned)" : "") +
-              ` · ${result.elapsed_ms} ms`}
-        </p>
-      )}
+      {sql && <SqlBlock sql={sql} summary={resultSummary(result)} />}
     </div>
   );
 }

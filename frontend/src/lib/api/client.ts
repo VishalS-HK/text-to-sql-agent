@@ -1,6 +1,6 @@
 // A small typed client for the backend API. Every call either returns the parsed body
 // or throws an ApiError, so components handle one error type with a readable message.
-// The streaming endpoint (/chat/stream) gets its own reader in a later PR.
+// The streaming endpoint (/chat/stream) has its own reader in stream.ts.
 
 import { API_URL } from "@/lib/config";
 import type {
@@ -25,10 +25,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
+/** fetch, with "no response at all" turned into an ApiError (status 0). */
+export async function send(path: string, init?: RequestInit): Promise<Response> {
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    return await fetch(`${API_URL}${path}`, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
@@ -39,13 +39,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // NEXT_PUBLIC_API_URL, or a CORS rejection (the browser hides which one).
     throw new ApiError(`Can't reach the API at ${API_URL}. Is the backend running?`, 0);
   }
-  if (!response.ok) {
-    throw new ApiError(
-      await errorMessage(response),
-      response.status,
-      response.headers.get("X-Request-ID"),
-    );
-  }
+}
+
+/** An ApiError for a non-2xx response, with the backend's message and request ID. */
+export async function failure(response: Response): Promise<ApiError> {
+  return new ApiError(
+    await errorMessage(response),
+    response.status,
+    response.headers.get("X-Request-ID"),
+  );
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init);
+  if (!response.ok) throw await failure(response);
   return (await response.json()) as T;
 }
 
