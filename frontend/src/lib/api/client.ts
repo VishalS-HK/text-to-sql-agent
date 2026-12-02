@@ -8,6 +8,7 @@ import type {
   ChatResponse,
   ErrorBody,
   HealthResponse,
+  QueryResult,
   Turn,
 } from "@/lib/api/types";
 
@@ -42,27 +43,34 @@ export async function send(path: string, init?: RequestInit): Promise<Response> 
 }
 
 /** An ApiError for a non-2xx response, with the backend's message and request ID. */
-export async function failure(response: Response): Promise<ApiError> {
+export async function failure(
+  response: Response,
+  invalidMessage?: string,
+): Promise<ApiError> {
   return new ApiError(
-    await errorMessage(response),
+    await errorMessage(response, invalidMessage),
     response.status,
     response.headers.get("X-Request-ID"),
   );
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** `invalidMessage` replaces the generic text for a 422 (the body failed validation). */
+async function request<T>(path: string, init?: RequestInit, invalidMessage?: string): Promise<T> {
   const response = await send(path, init);
-  if (!response.ok) throw await failure(response);
+  if (!response.ok) throw await failure(response, invalidMessage);
   return (await response.json()) as T;
 }
 
 /** The backend's own message when it sent {"error": ...}, else a generic one. */
-async function errorMessage(response: Response): Promise<string> {
+async function errorMessage(
+  response: Response,
+  invalidMessage = "The question was empty or too long.",
+): Promise<string> {
   try {
     const body = (await response.json()) as Partial<ErrorBody> & { detail?: unknown };
     if (typeof body.error === "string") return body.error;
     // FastAPI's 422 validation errors use {"detail": [...]} instead.
-    if (response.status === 422) return "The question was empty or too long.";
+    if (response.status === 422) return invalidMessage;
   } catch {
     // Not JSON (e.g. a proxy's HTML error page): fall through.
   }
@@ -96,4 +104,16 @@ export function chat(body: ChatRequest, signal?: AbortSignal): Promise<ChatRespo
 /** GET /sessions/{id}: the turns of one conversation, oldest first. */
 export function getSession(sessionId: string): Promise<Turn[]> {
   return request<Turn[]>(`/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+/**
+ * POST /sql/run: run SQL the user edited, through the same guard as the agent's.
+ * A rejected or failed query still resolves, with `error` set; only HTTP failures throw.
+ */
+export function runSql(sql: string, signal?: AbortSignal): Promise<QueryResult> {
+  return request<QueryResult>(
+    "/sql/run",
+    { method: "POST", body: JSON.stringify({ sql }), signal },
+    "The SQL was empty or too long.",
+  );
 }

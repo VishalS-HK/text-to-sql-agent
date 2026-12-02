@@ -1,6 +1,10 @@
+"use client";
+
+import { useState } from "react";
+
 import { StepsSummary } from "@/components/chat/agent-steps";
 import { ResultsView } from "@/components/chat/results-view";
-import { SqlBlock } from "@/components/chat/sql-block";
+import { EditableSql } from "@/components/chat/sql-editor";
 import type { ChatResponse, QueryResult, Status } from "@/lib/api/types";
 
 // Shown when a turn ended some other way than a normal answer.
@@ -26,9 +30,17 @@ function resultSummary(result: QueryResult | null): string | undefined {
   return `${rows}${result.truncated ? " (first ones only)" : ""} · ${result.elapsed_ms} ms`;
 }
 
+/** The user's edited SQL and its rows, shown in place of the agent's until Reset. */
+interface Rerun {
+  sql: string;
+  result: QueryResult;
+}
+
 /** One answer: the text, how the agent got there, its rows, and the SQL behind it. */
 export function AgentMessage({ response }: { response: ChatResponse }) {
   const { status, answer, sql, result, tool_calls } = response;
+  const [rerun, setRerun] = useState<Rerun | null>(null);
+  const shown = rerun?.result ?? result;
   return (
     <div className="space-y-3">
       {status !== "answered" && (
@@ -38,8 +50,23 @@ export function AgentMessage({ response }: { response: ChatResponse }) {
       )}
       <StepsSummary calls={tool_calls} />
       <p className="whitespace-pre-wrap">{answer}</p>
-      {result && <ResultsView result={result} />}
-      {sql && <SqlBlock sql={sql} summary={resultSummary(result)} />}
+      {rerun && (
+        <p className="text-xs text-muted-foreground">
+          The rows below come from your edited SQL; the answer above is about the
+          agent&apos;s.
+        </p>
+      )}
+      {/* The key remounts the view, so a rerun with a new shape picks its view afresh. */}
+      {shown && <ResultsView key={rerun ? rerun.sql : "agent"} result={shown} />}
+      {sql && (
+        <EditableSql
+          sql={rerun?.sql ?? sql}
+          summary={resultSummary(shown)}
+          edited={rerun !== null}
+          onRun={(edited, rows) => setRerun({ sql: edited, result: rows })}
+          onReset={() => setRerun(null)}
+        />
+      )}
     </div>
   );
 }

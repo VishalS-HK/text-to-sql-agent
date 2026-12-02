@@ -46,8 +46,19 @@ export function SqlCode({ sql }: { sql: string }) {
   );
 }
 
-/** The query behind an answer, collapsed by default so the answer stays in front. */
-export function SqlBlock({ sql, summary }: { sql: string; summary?: string }) {
+/**
+ * The query behind an answer, collapsed by default so the answer stays in front.
+ * `children` replaces the highlighted SQL as the body (the editor uses it).
+ */
+export function SqlBlock({
+  sql,
+  summary,
+  children,
+}: {
+  sql: string;
+  summary?: string;
+  children?: ReactNode;
+}) {
   return (
     <details className="group rounded-lg border">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
@@ -55,9 +66,7 @@ export function SqlBlock({ sql, summary }: { sql: string; summary?: string }) {
         <span className="font-medium">SQL</span>
         {summary && <span className="text-xs">· {summary}</span>}
       </summary>
-      <div className="px-3 pb-3">
-        <SqlCode sql={sql} />
-      </div>
+      <div className="px-3 pb-3">{children ?? <SqlCode sql={sql} />}</div>
     </details>
   );
 }
