@@ -1,0 +1,46 @@
+# Fly.io config for the API. Deploy from this folder: `fly deploy` (see docs/DEPLOY.md).
+# Secrets (ANTHROPIC_API_KEY, DATABASE_URL) are set with `fly secrets set`, never here:
+# this file is public.
+
+app = "text2sql-agent-api" # app names are global on Fly: `fly launch` offers to change it
+primary_region = "iad" # pick the region closest to your Neon database
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LOG_FORMAT = "json"
+  SESSIONS_DB_PATH = "/data/sessions.db"
+  # Fly's proxy writes the visitor's real IP here; the rate limits key on it.
+  CLIENT_IP_HEADER = "Fly-Client-IP"
+  # The Vercel site's address, once it exists (a JSON list). Until then, set as a
+  # placeholder; browsers on other origins are refused.
+  CORS_ORIGINS = '["https://your-app.vercel.app"]'
+
+# Conversations (SQLite) live on a volume, so they survive restarts and deploys.
+# A volume belongs to one machine: keep this app at exactly one machine, which also
+# keeps the in-memory rate-limit counts in one place.
+[[mounts]]
+  source = "sessions"
+  destination = "/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Stop the machine when nobody is using it, start it on the next request (a few
+  # seconds' wait). Saves money; the rate-limit counts start again after a stop.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health" # 503 when the database is unreachable
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
