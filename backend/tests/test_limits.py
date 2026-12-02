@@ -89,3 +89,20 @@ def test_sql_run_has_its_own_limit(monkeypatch, answering_agent):
     body = {"sql": "SELECT 1"}
     assert client.post("/sql/run", json=body).status_code == 200  # not used up by /chat
     assert client.post("/sql/run", json=body).status_code == 429
+
+
+def test_client_ip_header_gives_each_visitor_their_own_limit(monkeypatch, answering_agent):
+    monkeypatch.setattr(get_settings(), "chat_per_minute_per_ip", 1)
+    monkeypatch.setattr(get_settings(), "client_ip_header", "Fly-Client-IP")
+    ask = {"json": {"question": "hi"}}
+    assert client.post("/chat", headers={"Fly-Client-IP": "1.1.1.1"}, **ask).status_code == 200
+    assert client.post("/chat", headers={"Fly-Client-IP": "1.1.1.1"}, **ask).status_code == 429
+    assert client.post("/chat", headers={"Fly-Client-IP": "2.2.2.2"}, **ask).status_code == 200
+
+
+def test_client_ip_header_is_ignored_when_not_configured(monkeypatch, answering_agent):
+    monkeypatch.setattr(get_settings(), "chat_per_minute_per_ip", 1)
+    ask = {"json": {"question": "hi"}}
+    assert client.post("/chat", headers={"Fly-Client-IP": "1.1.1.1"}, **ask).status_code == 200
+    # A made-up header must not buy a fresh limit: both count as the same client.
+    assert client.post("/chat", headers={"Fly-Client-IP": "2.2.2.2"}, **ask).status_code == 429

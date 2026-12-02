@@ -9,9 +9,13 @@ The counts live in memory. That is enough for one server process, which is what 
 deploy; a restart or redeploy starts the counts again. Several processes or machines
 would need a shared store such as Redis instead.
 
-The client IP is `request.client.host`. Behind a proxy (Render, Fly) that is the proxy,
-unless the server trusts its X-Forwarded-For header: start uvicorn with
-FORWARDED_ALLOW_IPS='*' there, and it puts the real client address in its place.
+The client IP: behind a proxy, `request.client.host` is the proxy, so every visitor
+would share one limit. Set CLIENT_IP_HEADER to a header the proxy itself writes (on
+Fly.io, `Fly-Client-IP`) and its value is used instead. Don't trust X-Forwarded-For
+for this: its leftmost entry, the one servers usually pick, is whatever the client
+sent, so anyone could claim a new IP per request and skip the per-IP limit. Only set
+CLIENT_IP_HEADER when the app is reachable through that proxy alone, as on Fly;
+otherwise a client could send the header itself.
 """
 
 import math
@@ -77,6 +81,9 @@ def _too_many(retry_after: float, message: str) -> HTTPException:
 
 
 def _client_ip(request: Request) -> str:
+    header = get_settings().client_ip_header
+    if header and (ip := request.headers.get(header, "").strip()):
+        return ip
     return request.client.host if request.client else "unknown"
 
 

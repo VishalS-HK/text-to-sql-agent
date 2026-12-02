@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     chat_per_minute_per_ip: int = 5  # /chat and /chat/stream, per client IP
     sql_runs_per_minute_per_ip: int = 30  # /sql/run, per client IP
     daily_chat_cap: int = 200  # questions per UTC day, all clients together
+    # Header holding the client's IP, written by the host's proxy (Fly: Fly-Client-IP).
+    # Unset: the connection's own address, right when nothing sits in front of the app.
+    client_ip_header: str | None = None
 
     # Logging (see logs.py): "json" for deploys and log search, "text" to read locally.
     log_format: Literal["json", "text"] = "text"
