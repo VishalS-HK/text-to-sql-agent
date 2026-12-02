@@ -1,4 +1,5 @@
 import { StepsSummary } from "@/components/chat/agent-steps";
+import { ResultsView } from "@/components/chat/results-view";
 import { SqlBlock } from "@/components/chat/sql-block";
 import type { ChatResponse, QueryResult, Status } from "@/lib/api/types";
 
@@ -25,7 +26,7 @@ function resultSummary(result: QueryResult | null): string | undefined {
   return `${rows}${result.truncated ? " (first ones only)" : ""} · ${result.elapsed_ms} ms`;
 }
 
-/** One answer: the text, how the agent got there, and the SQL behind it. */
+/** One answer: the text, how the agent got there, its rows, and the SQL behind it. */
 export function AgentMessage({ response }: { response: ChatResponse }) {
   const { status, answer, sql, result, tool_calls } = response;
   return (
@@ -37,6 +38,7 @@ export function AgentMessage({ response }: { response: ChatResponse }) {
       )}
       <StepsSummary calls={tool_calls} />
       <p className="whitespace-pre-wrap">{answer}</p>
+      {result && <ResultsView result={result} />}
       {sql && <SqlBlock sql={sql} summary={resultSummary(result)} />}
     </div>
   );
