@@ -1,0 +1,90 @@
+// A small typed client for the backend API. Every call either returns the parsed body
+// or throws an ApiError, so components handle one error type with a readable message.
+// The streaming endpoint (/chat/stream) gets its own reader in a later PR.
+
+import { API_URL } from "@/lib/config";
+import type {
+  ChatRequest,
+  ChatResponse,
+  ErrorBody,
+  HealthResponse,
+  Turn,
+} from "@/lib/api/types";
+
+export class ApiError extends Error {
+  /** HTTP status, or 0 when the request never got a response (offline, CORS). */
+  readonly status: number;
+  /** The backend's X-Request-ID, to find this request in the server logs. */
+  readonly requestId: string | null;
+
+  constructor(message: string, status: number, requestId: string | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+  } catch {
+    // fetch only rejects when there is no response at all: server down, wrong
+    // NEXT_PUBLIC_API_URL, or a CORS rejection (the browser hides which one).
+    throw new ApiError(`Can't reach the API at ${API_URL}. Is the backend running?`, 0);
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      await errorMessage(response),
+      response.status,
+      response.headers.get("X-Request-ID"),
+    );
+  }
+  return (await response.json()) as T;
+}
+
+/** The backend's own message when it sent {"error": ...}, else a generic one. */
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as Partial<ErrorBody> & { detail?: unknown };
+    if (typeof body.error === "string") return body.error;
+    // FastAPI's 422 validation errors use {"detail": [...]} instead.
+    if (response.status === 422) return "The question was empty or too long.";
+  } catch {
+    // Not JSON (e.g. a proxy's HTML error page): fall through.
+  }
+  return `The API answered ${response.status} ${response.statusText}.`.trim();
+}
+
+/**
+ * GET /health. A 503 still has a useful body (database: false), so it is returned
+ * rather than thrown; only "can't reach the API" throws.
+ */
+export async function getHealth(): Promise<HealthResponse> {
+  try {
+    return await request<HealthResponse>("/health", { cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      return { status: "degraded", database: false, version: "" };
+    }
+    throw error;
+  }
+}
+
+/** POST /chat: ask one question. Send back the returned session_id for a follow-up. */
+export function chat(body: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
+  return request<ChatResponse>("/chat", {
+    method: "POST",
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+/** GET /sessions/{id}: the turns of one conversation, oldest first. */
+export function getSession(sessionId: string): Promise<Turn[]> {
+  return request<Turn[]>(`/sessions/${encodeURIComponent(sessionId)}`);
+}
