@@ -13,9 +13,9 @@ primary_region = "iad" # pick the region closest to your Neon database
   SESSIONS_DB_PATH = "/data/sessions.db"
   # Fly's proxy writes the visitor's real IP here; the rate limits key on it.
   CLIENT_IP_HEADER = "Fly-Client-IP"
-  # The Vercel site's address, once it exists (a JSON list). Until then, set as a
-  # placeholder; browsers on other origins are refused.
-  CORS_ORIGINS = '["https://your-app.vercel.app"]'
+  # The Vercel site's address (a JSON list). Browsers on other origins,
+  # Vercel preview deployments included, are refused.
+  CORS_ORIGINS = '["https://frontend-five-lake-3swzrtx9u6.vercel.app"]'
 
 # Conversations (SQLite) live on a volume, so they survive restarts and deploys.
 # A volume belongs to one machine: keep this app at exactly one machine, which also
