@@ -1,0 +1,10 @@
+# Only pyproject.toml, uv.lock and app/ are copied; this keeps the rest out of the
+# build context, and secrets and local data out of the image for certain.
+.env*
+.venv/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.db
+tests/
+evals/
