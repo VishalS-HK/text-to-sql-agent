@@ -24,3 +24,17 @@ uv run ruff check .     # lint
 uv run pytest           # run tests
 uv run fastapi dev app/main.py   # API on http://localhost:8000 (docs at /docs)
 ```
+
+## Run the whole stack in Docker
+
+Needs only Docker. The `app` profile adds the API and web app to the database:
+
+```bash
+cp .env.example .env          # then add your ANTHROPIC_API_KEY
+./docker/fetch_pagila.sh      # download the Pagila sample data
+docker compose --profile app up --build   # web on http://localhost:3000, API on :8000
+```
+
+Conversations are kept in the `sessions` volume; `docker compose down -v` deletes them
+along with the database. Stop any local `fastapi dev` / `npm run dev` first: they use
+the same ports.

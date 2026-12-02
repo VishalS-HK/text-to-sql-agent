@@ -19,5 +19,44 @@ services:
       timeout: 3s
       retries: 40
 
+  # The app itself, under the "app" profile so `docker compose up` still starts only
+  # the database (for CI, and for local work with `uv run fastapi dev` / `npm run dev`).
+  # The whole stack:  docker compose --profile app up --build
+  # Then open http://localhost:3000 (API on :8000).
+  backend:
+    profiles: [app]
+    build: ./backend
+    container_name: text2sql-backend
+    env_file:
+      - path: .env # ANTHROPIC_API_KEY and any other overrides
+        required: false
+    environment:
+      # Inside Docker the database is the service `db` on its own port 5432, not the
+      # host's localhost:5433. `environment` wins over the same name in .env.
+      DATABASE_URL: postgresql+psycopg://agent_ro:agent_ro@db:5432/pagila
+    ports:
+      - "8000:8000"
+    volumes:
+      - sessions:/data # conversations survive container restarts and rebuilds
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    profiles: [app]
+    build:
+      context: ./frontend
+      args:
+        # Fixed at build time, and used by the browser on your machine, so it is the
+        # host's address of the API, not http://backend:8000.
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    container_name: text2sql-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  sessions:

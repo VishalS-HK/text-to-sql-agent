@@ -1,0 +1,6 @@
+# Installed and built inside the image; local copies would only slow the build.
+node_modules/
+.next/
+*.tsbuildinfo
+# .env.local would override the build arg, and may hold secrets.
+.env*
