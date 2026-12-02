@@ -60,3 +60,13 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  docker:
+    # Builds both images (no containers started, no API key needed), so a broken
+    # Dockerfile or .dockerignore fails the PR instead of the next deploy.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend and frontend images
+        run: docker compose --profile app build
