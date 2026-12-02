@@ -5,3 +5,6 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
   /\/+$/,
   "", // drop a trailing slash so `${API_URL}/chat` never has two
 );
+
+// Mirrors the backend's max_question_chars: longer questions get a 422, so stop them here.
+export const MAX_QUESTION_CHARS = 2000;

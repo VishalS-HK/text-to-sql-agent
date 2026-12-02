@@ -32,7 +32,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
-  } catch {
+  } catch (error) {
+    // We cancelled it ourselves (AbortController): not an API failure, let it through.
+    if (init?.signal?.aborted) throw error;
     // fetch only rejects when there is no response at all: server down, wrong
     // NEXT_PUBLIC_API_URL, or a CORS rejection (the browser hides which one).
     throw new ApiError(`Can't reach the API at ${API_URL}. Is the backend running?`, 0);
