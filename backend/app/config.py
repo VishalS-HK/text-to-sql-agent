@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     # CORS_ORIGINS='["http://localhost:3000","https://my-app.vercel.app"]'
     cors_origins: list[str] = ["http://localhost:3000"]  # the Next.js dev server
     max_question_chars: int = 2000  # longer questions are rejected with 422
+    max_sql_chars: int = 10000  # POST /sql/run: longer SQL is rejected with 422
 
     # Conversation store (see sessions.py). Every turn resends the whole history, so
     # the turn cap also caps what one session can cost.

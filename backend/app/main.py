@@ -10,6 +10,9 @@ Endpoints:
                 tool_result events while the agent works, then one final event with
                 the same body /chat returns, or one error event.
 - GET  /sessions/{id}  the questions and answers of one session, in order.
+- POST /sql/run  run SQL the user edited, through the same guard and limits as the
+                agent's queries. No Claude call, and nothing is saved to a session:
+                a re-run is a scratchpad, so the agent's history stays its own.
 
 Errors: FastAPI already returns 422 for a malformed request body. The handlers below
 turn failures of the services we depend on into short JSON errors (502/503) instead
@@ -88,6 +91,14 @@ class ChatRequest(BaseModel):
         ),
     ]
     session_id: str | None = None  # omit to start a new conversation
+
+
+class SqlRunRequest(BaseModel):
+    # Only the size is checked here; whether it is safe to run is the guard's job.
+    sql: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=settings.max_sql_chars),
+    ]
 
 
 class Usage(BaseModel):
@@ -241,6 +252,20 @@ def get_session(session_id: str) -> list[sessions.Turn]:
     if turns is None:
         raise HTTPException(404, "Unknown session_id.")
     return turns
+
+
+@app.post("/sql/run")
+def sql_run(request: SqlRunRequest) -> QueryResult:
+    """Run edited SQL. A rejected or failed query is a 200 with `error` set, as for
+    the agent: the client shows the message next to the SQL the user can fix."""
+    result = run_sql(request.sql)
+    fields = {
+        "error_kind": result.error_kind,
+        "row_count": result.row_count,
+        "elapsed_ms": result.elapsed_ms,
+    }
+    log.info("sql run", extra={"fields": fields})  # never the SQL itself: it's user input
+    return result
 
 
 def _error(status_code: int, message: str) -> JSONResponse:
