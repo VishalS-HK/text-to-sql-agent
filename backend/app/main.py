@@ -14,6 +14,9 @@ Endpoints:
                 agent's queries. No Claude call, and nothing is saved to a session:
                 a re-run is a scratchpad, so the agent's history stays its own.
 
+Limits: /chat, /chat/stream and /sql/run answer 429 with Retry-After when a client
+goes over its per-minute rate, or the day's question cap is used up (see limits.py).
+
 Errors: FastAPI already returns 422 for a malformed request body. The handlers below
 turn failures of the services we depend on into short JSON errors (502/503) instead
 of a 500 with a stack trace, and never echo internal details such as the DB URL.
@@ -30,14 +33,14 @@ from collections.abc import Iterator
 from typing import Annotated
 
 import anthropic
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import __version__, agent, db, logs, sessions
+from app import __version__, agent, db, limits, logs, sessions
 from app.agent import AgentResult, Status, ToolCall, TurnDone
 from app.config import get_settings
 from app.executor import QueryResult, run_sql
@@ -141,14 +144,18 @@ def health() -> JSONResponse:
 
 # A plain `def` endpoint: FastAPI runs it in a worker thread, so the blocking
 # Anthropic and database calls don't stall the event loop for other requests.
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(limits.limit_chat)])
 def chat(request: ChatRequest) -> ChatResponse:
     session = _open_session(request)
     turn = agent.run_agent(request.question, history=session.messages)
     return _finish_turn(request, session, turn)
 
 
-@app.post("/chat/stream", response_class=StreamingResponse)
+@app.post(
+    "/chat/stream",
+    response_class=StreamingResponse,
+    dependencies=[Depends(limits.limit_chat)],
+)
 def chat_stream(request: ChatRequest) -> StreamingResponse:
     # Checked before streaming starts, so a bad session_id is still a plain 404/409.
     session = _open_session(request)
@@ -254,7 +261,7 @@ def get_session(session_id: str) -> list[sessions.Turn]:
     return turns
 
 
-@app.post("/sql/run")
+@app.post("/sql/run", dependencies=[Depends(limits.limit_sql_run)])
 def sql_run(request: SqlRunRequest) -> QueryResult:
     """Run edited SQL. A rejected or failed query is a 200 with `error` set, as for
     the agent: the client shows the message next to the SQL the user can fix."""
@@ -268,14 +275,15 @@ def sql_run(request: SqlRunRequest) -> QueryResult:
     return result
 
 
-def _error(status_code: int, message: str) -> JSONResponse:
-    return JSONResponse({"error": message}, status_code=status_code)
+def _error(status_code: int, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status_code, headers=headers)
 
 
 # Registered on Starlette's class so unknown routes (404) get the same shape too.
 @app.exception_handler(StarletteHTTPException)
 def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    return _error(exc.status_code, exc.detail)  # same {"error": ...} shape as below
+    # Same {"error": ...} shape as below; keeps headers such as a 429's Retry-After.
+    return _error(exc.status_code, exc.detail, exc.headers)
 
 
 @app.exception_handler(anthropic.APIError)

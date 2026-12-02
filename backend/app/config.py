@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     sessions_db_path: str = "sessions.db"
     max_session_turns: int = 20
 
+    # Abuse limits for a public demo (see limits.py). 0 turns a limit off.
+    chat_per_minute_per_ip: int = 5  # /chat and /chat/stream, per client IP
+    sql_runs_per_minute_per_ip: int = 30  # /sql/run, per client IP
+    daily_chat_cap: int = 200  # questions per UTC day, all clients together
+
     # Logging (see logs.py): "json" for deploys and log search, "text" to read locally.
     log_format: Literal["json", "text"] = "text"
     log_level: str = "INFO"
