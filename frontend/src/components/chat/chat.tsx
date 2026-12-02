@@ -8,10 +8,12 @@ import { RotateCcw, SquarePen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ChatInput } from "@/components/chat/chat-input";
+import { LiveSteps } from "@/components/chat/agent-steps";
 import { AgentMessage, UserMessage } from "@/components/chat/message";
 import { Button } from "@/components/ui/button";
-import { ApiError, chat } from "@/lib/api/client";
-import type { ChatResponse } from "@/lib/api/types";
+import { ApiError } from "@/lib/api/client";
+import { chatStream } from "@/lib/api/stream";
+import type { ChatResponse, ProgressEvent } from "@/lib/api/types";
 
 const EXAMPLES = [
   "Which 5 films were rented the most?",
@@ -36,6 +38,7 @@ export function Chat() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null); // question in flight
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [events, setEvents] = useState<ProgressEvent[]>([]); // steps of the pending turn
   const request = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -45,16 +48,19 @@ export function Chat() {
   // nothing, because a sticky element always counts as already in view.
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns, pending, failure]);
+  }, [turns, pending, failure, events]);
 
   async function send(question: string) {
     const controller = new AbortController();
     request.current = controller;
     setPending(question);
     setFailure(null);
+    setEvents([]);
     try {
-      const response = await chat(
+      const response = await chatStream(
         { question, session_id: sessionId ?? undefined },
+        // Ignore events from a request that "New chat" has already replaced.
+        (event) => request.current === controller && setEvents((old) => [...old, event]),
         controller.signal,
       );
       setTurns((previous) => [...previous, { question, response }]);
@@ -71,6 +77,7 @@ export function Chat() {
       if (request.current === controller) {
         request.current = null;
         setPending(null);
+        setEvents([]);
       }
     }
   }
@@ -82,6 +89,7 @@ export function Chat() {
     setSessionId(null);
     setPending(null);
     setFailure(null);
+    setEvents([]);
   }
 
   const empty = turns.length === 0 && !pending && !failure;
@@ -122,7 +130,7 @@ export function Chat() {
           {pending && (
             <div className="space-y-4">
               <UserMessage text={pending} />
-              <p className="animate-pulse text-sm text-muted-foreground">Thinking…</p>
+              <LiveSteps events={events} />
             </div>
           )}
           {failure && (

@@ -53,6 +53,34 @@ export interface ChatResponse {
   usage: Usage;
 }
 
+// The events of POST /chat/stream (agent.StepStarted, ToolStarted, ToolFinished, and
+// main._stream_turn's final/error). In order: step, then a tool_call and its
+// tool_result per tool, repeated per step; then exactly one final or error.
+
+/** A Messages API call is about to be made. `step` is 1-based. */
+export interface StepEvent {
+  type: "step";
+  step: number;
+}
+
+/** The agent started a tool. `id` pairs it with its tool_result. */
+export interface ToolCallEvent {
+  type: "tool_call";
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+
+export interface ToolResultEvent {
+  type: "tool_result";
+  id: string;
+  name: string;
+  is_error: boolean;
+}
+
+/** The events a caller sees while the turn runs; final and error end the stream. */
+export type ProgressEvent = StepEvent | ToolCallEvent | ToolResultEvent;
+
 /** GET /health. Returned with 503 (not thrown) when the database is down. */
 export interface HealthResponse {
   status: "ok" | "degraded";
