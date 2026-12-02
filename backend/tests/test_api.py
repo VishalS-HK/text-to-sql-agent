@@ -17,6 +17,7 @@ from app.agent import (
     ToolStarted,
     TurnDone,
 )
+from app.config import get_settings
 from app.main import app
 
 client = TestClient(app)
@@ -249,3 +250,56 @@ def test_request_id_reaches_the_stream_and_turn_log(monkeypatch, caplog):
     final = read_sse(response)[-1][1]
     assert "cost_usd" not in final["usage"]
     assert "cost_usd" not in response.text
+
+
+def test_sql_run_returns_rows():
+    response = client.post("/sql/run", json={"sql": "SELECT name FROM category ORDER BY name"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["columns"] == ["name"]
+    assert body["rows"][:2] == [["Action"], ["Animation"]]
+    assert body["row_count"] == 16
+    assert body["error"] is None
+    assert "LIMIT" in body["sql"]  # the guard's version is what ran, and is returned
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM payment",
+        "SELECT 1; DROP TABLE film",
+        "SELECT pg_sleep(10)",
+    ],
+)
+def test_sql_run_rejects_unsafe_sql_as_data(sql):
+    # Same guard as the agent: a 200 with the reason, so the user can fix the query.
+    response = client.post("/sql/run", json={"sql": sql})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["error_kind"] == "rejected"
+    assert body["rows"] == []
+
+
+def test_sql_run_uses_the_same_timeout(monkeypatch):
+    monkeypatch.setattr(get_settings(), "sql_timeout_ms", 200)
+    response = client.post("/sql/run", json={"sql": "SELECT count(*) FROM rental a, rental b"})
+    assert response.status_code == 200
+    assert response.json()["error_kind"] == "timeout"
+
+
+def test_sql_run_database_error_is_data():
+    response = client.post("/sql/run", json={"sql": "SELECT titel FROM film"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["error_kind"] == "database"
+    assert "titel" in body["error"]
+
+
+@pytest.mark.parametrize("payload", [{}, {"sql": "   "}, {"sql": "SELECT 1 " + "x" * 10_000}])
+def test_sql_run_rejects_bad_input(payload):
+    assert client.post("/sql/run", json=payload).status_code == 422
+
+
+def test_sql_run_saves_nothing(sessions_db):
+    client.post("/sql/run", json={"sql": "SELECT 1"})
+    assert not sessions_db.exists()  # no session store touched: re-runs are a scratchpad
