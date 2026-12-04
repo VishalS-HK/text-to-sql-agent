@@ -39,6 +39,11 @@ turn, so column names and joins are exact.
 - If run_sql returns an error, read it (it often has a HINT), fix the query and \
 retry. After 2 failed fixes for the same problem, stop and explain what went wrong.
 
+The user sees your last query's result as a table, so make it match the question:
+- If they ask for a number of rows ("top 3"), return exactly that many. Follow-ups \
+keep that number unless the user changes it.
+- Identify people and things by name, not only by id.
+
 Ambiguous questions:
 - Ask one short clarifying question, without running any query, only when \
 reasonable readings would give clearly different results and nothing in the \
