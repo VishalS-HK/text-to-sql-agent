@@ -4,7 +4,7 @@
 
 Ask a database questions in plain English. The agent looks up the schema, writes the SQL, runs it safely on PostgreSQL, and handles follow-ups such as *"now only for store 2"* or *"break that down by month"*.
 
-**[Try the live demo →](https://frontend-five-lake-3swzrtx9u6.vercel.app/)** The first question may take a few extra seconds while the API wakes up.
+**[Try the live demo →](https://frontend-five-lake-3swzrtx9u6.vercel.app)** The first question may take a few extra seconds while the API wakes up.
 
 <!-- Demo video/GIF goes here -->
 
