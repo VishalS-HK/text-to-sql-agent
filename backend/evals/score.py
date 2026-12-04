@@ -7,13 +7,17 @@ aliases, CTEs), so we run both queries and compare their results:
 - Same rows, in any order unless the turn is marked `ordered`. With `top`, only the
   agent's first rows count: "which X has the most?" answered with a ranked list.
 - Numbers match within rounding (0.006, or 0.1%); strings ignore case.
+- A month matches as 2022-03, 2022-03-01, or midnight on 2022-03-01.
 - First and last name in two columns also match one "first last" gold column.
 """
 
+import re
 from decimal import Decimal
 from typing import Any
 
 from app.executor import QueryResult
+
+_MONTH_START = re.compile(r"(\d{4}-\d{2})-01(T00:00:00(\+00:00)?)?")
 
 
 def results_match(
@@ -55,7 +59,8 @@ def _norm(value: Any) -> Any:
         try:  # NUMERIC arrives as a string (see jsonable.py)
             return float(value)
         except ValueError:
-            return value.strip().lower()
+            month = _MONTH_START.fullmatch(value)
+            return month[1] if month else value.strip().lower()
     return value
 
 
