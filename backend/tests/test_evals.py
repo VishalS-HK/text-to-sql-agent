@@ -84,3 +84,11 @@ def test_close_averages_stay_distinct():
     gold = qr(["rating", "avg"], [["R", "2.9387"], ["NC-17", "2.9710"]])
     assert results_match(qr(["r", "a"], [["R", 2.94], ["NC-17", 2.97]]), gold)
     assert not results_match(qr(["r", "a"], [["R", 2.97], ["NC-17", 2.94]]), gold)
+
+
+@pytest.mark.parametrize("month", ["2022-03", "2022-03-01", "2022-03-01T00:00:00+00:00"])
+def test_months_match_in_any_format(month):
+    gold = qr(["month", "total"], [["2022-03-01T00:00:00+00:00", "10.00"]])
+    assert results_match(qr(["m", "t"], [[month, 10]]), gold)
+    assert not results_match(qr(["m", "t"], [["2022-04-01", 10]]), gold)
+    assert not results_match(qr(["m", "t"], [["2022-03-02", 10]]), gold)
